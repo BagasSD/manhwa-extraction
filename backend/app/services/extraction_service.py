@@ -78,7 +78,7 @@ def build_page_output_schema(segmented: bool = False) -> dict[str, Any]:
         return {"type": "object", "properties": properties, "required": list(properties)}
 
     return obj({
-        "has_text": {"type": "boolean"},
+        "has_text": {"type": ["boolean", "null"]},
         "characters": {"type": "array", "items": obj(character)},
         "texts": {"type": "array", "items": obj(text)},
         "scene": obj({
@@ -130,23 +130,26 @@ class ExtractionService:
 
     def get_system_prompt(self) -> str:
         """Get the page extraction system prompt."""
+        if self.settings.EXTRACTION_PROMPT_VERSION == "lite":
+            fallback = (
+                "Describe visual context from this manhwa page. Do not transcribe, identify, or classify any written text. "
+                "Return texts as an empty array, has_text and ocr_confidence as null. Reuse known character IDs. "
+                "Return only JSON matching the required schema."
+            )
+            return self._load_prompt("page_extraction_lite.txt", fallback)
+
         fallback = (
             "You are a visual context extractor for manhwa/comic pages.\n\n"
             "Analyze the provided page image and extract only information visually supported by the image.\n\n"
-            "You have two separate jobs:\n"
-            "1. TRANSCRIBE: copy every visible text (bubbles, narration/caption boxes, system windows, "
-            "SFX, signs) into \"texts\", exactly as written, word for word.\n"
-            "2. DESCRIBE: put what is shown only in \"characters\", \"scene\" and \"visual_summary\".\n\n"
-            "If any text is visible, \"texts\" must not be empty.\n\n"
+            "Your job is visual description only. Do not read, transcribe, classify, or infer any text in the image.\n"
+            "Always return an empty \"texts\" array, with has_text=null and ocr_confidence=null. "
+            "Describe characters, scene and visual_summary without quoting or describing lettering.\n\n"
             "Return JSON with keys: has_text, characters (id, description, expression, emotion, action, bbox), "
             "texts (id, text, type, speaker, target, order, confidence, bbox), "
             "scene (location, situation, actions, mood), visual_summary, ocr_confidence (high|medium|low|null).\n"
-            "Text type: speech | thought | narration | caption | system | sfx | sign | unknown.\n"
             "bbox: [ymin, xmin, ymax, xmax] normalized to 0-1000, or null.\n\n"
             "Rules:\n"
-            "- Preserve visible text accurately.\n"
-            "- Do not translate text.\n"
-            "- Do not rewrite or summarize dialogue.\n"
+            "- Do not mention bubbles, captions, signs, SFX, letters, or visible words in the output.\n"
             "- Do not invent text, names, events, or motivations.\n"
             "- Reuse known character IDs when provided.\n"
             "- Create new character IDs only when necessary.\n"
@@ -161,15 +164,17 @@ class ExtractionService:
 
     def get_retry_prompt(self) -> str:
         """Get the retry prompt template."""
+        if self.settings.EXTRACTION_PROMPT_VERSION == "lite":
+            fallback = (
+                "Reinspect the image and correct visual descriptions only. Do not transcribe or classify written text. "
+                "Return texts as an empty array and has_text/ocr_confidence as null. "
+                "Keep character IDs consistent, use only visible evidence, and return JSON only."
+            )
+            return self._load_prompt("page_retry_lite.txt", fallback)
+
         fallback = (
             "Re-check the provided manhwa page and return valid JSON.\n\n"
-            "Focus on:\n"
-            "- missing or incorrect text\n"
-            "- OCR accuracy\n"
-            "- text type\n"
-            "- speaker\n"
-            "- target\n"
-            "- reading order\n"
+            "Focus on visual descriptions only:\n"
             "- character consistency\n"
             "- expression\n"
             "- emotion\n"
@@ -177,7 +182,7 @@ class ExtractionService:
             "- scene information\n\n"
             "Rules:\n"
             "- Use only visually supported information.\n"
-            "- Do not invent unreadable text.\n"
+            "- Do not transcribe, classify, or mention any written text. Return texts=[] and has_text=null.\n"
             "- Do not invent names or events.\n"
             "- Do not translate text.\n"
             "- Use null when unknown.\n"

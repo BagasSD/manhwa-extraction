@@ -18,6 +18,7 @@ per session, in order — never "build the whole application."**
 8. Chapter Context         ✅ done
 9. Export                    ✅ done
 10. Benchmark / Optimization ✅ done
+11. Script Studio (Gemini analysis, TTS, export) ✅ implemented
 ```
 
 Do not skip directly to a later phase. Do not implement future phases
@@ -232,7 +233,7 @@ direction:
 | Agent suggests | Correct response |
 |---|---|
 | "I think we should use PostgreSQL." | Not in current scope. Use filesystem JSON as defined in `docs/ARCHITECTURE.md`. |
-| "Let's add PaddleOCR." | Not part of the current architecture. Gemma is the primary extraction engine. |
+| "Let's add PaddleOCR." | Not part of the current architecture. The reviewed-box OCR pipeline uses Tesseract. |
 | "Let's add LLM summarization here." | Out of scope until the Chapter Context phase (Phase 8). |
 
 See `AGENTS.md` for the full rule set every agent must follow on this

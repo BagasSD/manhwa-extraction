@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { KnownCharacter } from "../../types/context";
+import type { CharacterIdentity, CharacterIdentityData, KnownCharacter } from "../../types/context";
 
 interface CharacterRosterModalProps {
   characters: KnownCharacter[];
@@ -7,6 +7,15 @@ interface CharacterRosterModalProps {
   onRename: (oldId: string, newId: string, name?: string, description?: string) => Promise<void>;
   onMerge: (sourceId: string, targetId: string, description?: string) => Promise<void>;
   onSelectPage: (pageNum: number) => void;
+  enablePageNavigation?: boolean;
+  scopeLabel?: string;
+  chapterId?: string;
+  characterChapterIds?: Record<string, string[]>;
+  identities?: CharacterIdentity[];
+  identityData?: CharacterIdentityData;
+  identitiesLoading?: boolean;
+  identitiesReady?: boolean;
+  onSaveIdentities?: (data: CharacterIdentityData) => Promise<void>;
 }
 
 export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
@@ -15,8 +24,20 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
   onRename,
   onMerge,
   onSelectPage,
+  enablePageNavigation = true,
+  scopeLabel = "chapter",
+  chapterId,
+  characterChapterIds = {},
+  identities = [],
+  identityData = { identities, page_overrides: [] },
+  identitiesLoading = false,
+  identitiesReady = true,
+  onSaveIdentities,
 }) => {
-  const [activeTab, setActiveTab] = useState<"list" | "rename" | "merge">("list");
+  const [activeTab, setActiveTab] = useState<"list" | "rename" | "merge" | "identity">("list");
+  const [selectedCharacters, setSelectedCharacters] = useState<Set<string>>(new Set());
+  const [identityName, setIdentityName] = useState("");
+  const [selectedIdentityId, setSelectedIdentityId] = useState("");
 
   // Rename form state
   const [oldId, setOldId] = useState("");
@@ -59,7 +80,7 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
       setLoading(true);
       setError(null);
       await onRename(oldId, newId, nameOverride || undefined, descOverride || undefined);
-      setSuccessMsg(`Character '${oldId}' successfully renamed to '${newId}' across chapter.`);
+      setSuccessMsg(`Character '${oldId}' successfully renamed to '${newId}' across ${scopeLabel}.`);
       setTimeout(() => {
         setActiveTab("list");
         setSuccessMsg(null);
@@ -88,6 +109,68 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
     } finally {
       setLoading(false);
     }
+  };
+
+  const saveIdentityGroups = async (next: CharacterIdentity[], page_overrides = identityData.page_overrides) => {
+    if (!onSaveIdentities) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await onSaveIdentities({ identities: next, page_overrides });
+      setSuccessMsg("Character identity links saved. OCR IDs and page results were preserved.");
+      setSelectedCharacters(new Set());
+      setActiveTab("list");
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const linkSelectedCharacters = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!onSaveIdentities || selectedCharacters.size === 0) return;
+    const existing = identities.find((item) => item.id === selectedIdentityId);
+    const name = existing?.name || identityName.trim();
+    if (!name) return;
+    const identityId = existing?.id || `identity-${crypto.randomUUID()}`;
+    const selectedMembers = characters
+      .filter((character) => selectedCharacters.has(character.id))
+      .flatMap((character) => (characterChapterIds[character.id] || (chapterId ? [chapterId] : [])).map((memberChapterId) => ({
+        chapter_id: memberChapterId,
+        character_id: character.id,
+      })));
+    const members = [...(existing?.members || [])];
+    for (const member of selectedMembers) {
+      if (!members.some((item) => item.chapter_id === member.chapter_id && item.character_id === member.character_id)) members.push(member);
+    }
+    const next = identities
+      .filter((identity) => identity.id === identityId || !identity.members.every((member) => selectedMembers.some((selected) => selected.chapter_id === member.chapter_id && selected.character_id === member.character_id)))
+      .map((identity) => ({
+        ...identity,
+        members: identity.members.filter((member) => !selectedMembers.some((selected) => selected.chapter_id === member.chapter_id && selected.character_id === member.character_id)),
+      }))
+      .filter((identity) => identity.id === identityId || identity.members.length > 0 || identityData.page_overrides.some((item) => item.identity_id === identity.id));
+    const updated = { id: identityId, name, members };
+    const others = next.filter((identity) => identity.id !== identityId);
+    await saveIdentityGroups([...others, updated]);
+  };
+
+  const unlinkMember = (identity: CharacterIdentity, chapter_id: string, character_id: string) => {
+    const next = identities
+      .map((item) => item.id === identity.id ? { ...item, members: item.members.filter((member) => member.chapter_id !== chapter_id || member.character_id !== character_id) } : item)
+      .filter((item) => item.members.length > 0 || identityData.page_overrides.some((override) => override.identity_id === item.id));
+    void saveIdentityGroups(next);
+  };
+
+  const renameIdentity = (identity: CharacterIdentity) => {
+    const name = window.prompt("Rename character identity", identity.name)?.trim();
+    if (!name || name === identity.name) return;
+    void saveIdentityGroups(identities.map((item) => item.id === identity.id ? { ...item, name } : item));
+  };
+
+  const clearPageOverride = (chapter_id: string, page_number: number, character_id: string) => {
+    void saveIdentityGroups(identities, identityData.page_overrides.filter((item) => !(item.chapter_id === chapter_id && item.page_number === page_number && item.character_id === character_id)));
   };
 
   return (
@@ -147,6 +230,14 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
               >
                 Roster ({characters.length})
               </button>
+              {onSaveIdentities && <button
+                type="button"
+                disabled={!identitiesReady || identitiesLoading}
+                onClick={() => setActiveTab("identity")}
+                style={{ padding: "3px 8px", fontSize: "0.8rem", backgroundColor: activeTab === "identity" ? "#3b82f6" : "#334155", color: "#fff", border: "none", borderRadius: "4px", cursor: "pointer" }}
+              >
+                Identities ({identities.length})
+              </button>}
               <button
                 type="button"
                 onClick={() => setActiveTab("merge")}
@@ -160,7 +251,7 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
                   cursor: "pointer",
                 }}
               >
-                Merge
+                Rewrite IDs
               </button>
             </div>
           </div>
@@ -195,6 +286,12 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
         <div style={{ flex: 1, overflowY: "auto", padding: "1.5rem" }}>
           {activeTab === "list" && (
             <div>
+              {onSaveIdentities && <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginBottom: "1rem", flexWrap: "wrap" }}>
+                <button type="button" disabled={selectedCharacters.size === 0 || identitiesLoading || !identitiesReady} onClick={() => { setActiveTab("identity"); setIdentityName(""); setSelectedIdentityId(""); }} style={{ padding: "0.55rem 0.8rem", border: 0, borderRadius: 5, background: selectedCharacters.size && !identitiesLoading && identitiesReady ? "#7c3aed" : "#cbd5e1", color: "white", fontWeight: 600, cursor: selectedCharacters.size && !identitiesLoading && identitiesReady ? "pointer" : "not-allowed" }}>
+                  Link selected to identity ({selectedCharacters.size})
+                </button>
+                <span style={{ color: "#64748b", fontSize: "0.8rem" }}>{identitiesLoading ? "Loading project identity links…" : !identitiesReady ? "Could not load identity links. Close and reopen this roster to retry." : "Linking keeps OCR IDs, expressions, and page records unchanged."}</span>
+              </div>}
               {characters.length === 0 ? (
                 <div style={{ textAlign: "center", color: "#64748b", padding: "2rem 0" }}>
                   No characters recorded in this chapter yet.
@@ -203,7 +300,7 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
                 <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
                   {characters.map((char) => (
                     <div
-                      key={char.id}
+                      key={`${char.id}-${(characterChapterIds[char.id] || [chapterId || ""])[0]}`}
                       style={{
                         border: "1px solid #e2e8f0",
                         borderRadius: "6px",
@@ -214,6 +311,7 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
                         alignItems: "center",
                       }}
                     >
+                      {onSaveIdentities && <input aria-label={`Select ${char.id} for identity link`} type="checkbox" checked={selectedCharacters.has(char.id)} onChange={(event) => setSelectedCharacters((previous) => { const next = new Set(previous); if (event.target.checked) next.add(char.id); else next.delete(char.id); return next; })} />}
                       <div>
                         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                           <span
@@ -241,8 +339,10 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
                         <div style={{ fontSize: "0.85rem", color: "#334155", marginTop: "0.3rem" }}>
                           {char.description || <span style={{ color: "#94a3b8" }}>No description</span>}
                         </div>
+                        {(char.representative_expression || char.representative_emotion || char.representative_action) && <div style={{ fontSize: "0.75rem", color: "#64748b", marginTop: "0.25rem" }}>{[char.representative_expression, char.representative_emotion, char.representative_action].filter(Boolean).join(" · ")}</div>}
+                        {!enablePageNavigation && characterChapterIds[char.id]?.length && <div style={{ fontSize: "0.7rem", color: "#64748b", marginTop: "0.25rem" }}>Chapters: {characterChapterIds[char.id].join(", ")}</div>}
 
-                        <div style={{ fontSize: "0.75rem", color: "#64748b", marginTop: "0.3rem" }}>
+                        {enablePageNavigation && <div style={{ fontSize: "0.75rem", color: "#64748b", marginTop: "0.3rem" }}>
                           Appears on:{" "}
                           {char.pages.slice(0, 10).map((p) => (
                             <button
@@ -266,7 +366,7 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
                             </button>
                           ))}
                           {char.pages.length > 10 && ` +${char.pages.length - 10} more`}
-                        </div>
+                        </div>}
                       </div>
 
                       <div style={{ display: "flex", gap: "0.4rem" }}>
@@ -298,7 +398,7 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
                             fontWeight: 500,
                           }}
                         >
-                          Merge
+                          Rewrite IDs
                         </button>
                       </div>
                     </div>
@@ -308,10 +408,35 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
             </div>
           )}
 
+          {activeTab === "identity" && (
+            <div style={{ display: "grid", gap: "1.25rem" }}>
+              {identitiesLoading && <p style={{ color: "#64748b" }}>Loading project identities…</p>}
+              {!identitiesReady && !identitiesLoading && <p role="alert" style={{ color: "#b91c1c" }}>Could not load project identities. Close and reopen this roster to retry.</p>}
+              {selectedCharacters.size > 0 && identitiesReady && !identitiesLoading && <form onSubmit={linkSelectedCharacters} style={{ display: "grid", gap: "0.7rem", padding: "1rem", background: "#f5f3ff", border: "1px solid #ddd6fe", borderRadius: 8 }}>
+                <strong>Link {selectedCharacters.size} OCR ID(s) to a named identity</strong>
+                <p style={{ margin: 0, color: "#64748b", fontSize: "0.85rem" }}>The selected IDs remain visible as recorded by OCR. This only adds an identity relationship.</p>
+                {identities.length > 0 && <label style={{ display: "grid", gap: 4, fontSize: "0.85rem" }}>Existing identity
+                  <select value={selectedIdentityId} onChange={(event) => setSelectedIdentityId(event.target.value)} style={{ padding: "0.55rem", border: "1px solid #cbd5e1", borderRadius: 5 }}><option value="">Create a new identity</option>{identities.map((identity) => <option key={identity.id} value={identity.id}>{identity.name}</option>)}</select>
+                </label>}
+                {!selectedIdentityId && <label style={{ display: "grid", gap: 4, fontSize: "0.85rem" }}>Identity name<input required value={identityName} onChange={(event) => setIdentityName(event.target.value)} placeholder="e.g. Juna" style={{ padding: "0.55rem", border: "1px solid #cbd5e1", borderRadius: 5 }} /></label>}
+                <div><button disabled={loading} type="submit" style={{ padding: "0.55rem 0.9rem", border: 0, borderRadius: 5, background: "#7c3aed", color: "white", fontWeight: 600 }}>{loading ? "Saving…" : "Save identity link"}</button></div>
+              </form>}
+              <div>
+                <h4 style={{ margin: "0 0 0.7rem" }}>Project identities</h4>
+                {identities.length === 0 ? <p style={{ color: "#64748b" }}>No identity links yet. Select OCR IDs from the roster to group them.</p> : identities.map((identity) => <section key={identity.id} style={{ border: "1px solid #e2e8f0", borderRadius: 7, padding: "0.8rem", marginBottom: "0.7rem" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}><strong>{identity.name}</strong><button type="button" disabled={!identitiesReady || loading} onClick={() => renameIdentity(identity)} style={{ border: "1px solid #cbd5e1", background: "#fff", borderRadius: 4, padding: "0.2rem 0.5rem", cursor: "pointer", fontSize: "0.75rem" }}>Rename identity</button></div>
+                  <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", marginTop: "0.5rem" }}>{identity.members.map((member) => <span key={`${member.chapter_id}:${member.character_id}`} style={{ display: "inline-flex", alignItems: "center", gap: 5, background: "#ede9fe", color: "#5b21b6", borderRadius: 999, padding: "0.25rem 0.55rem", fontSize: "0.8rem" }}>{member.character_id} · {member.chapter_id}<button type="button" disabled={!identitiesReady || loading} aria-label={`Unlink ${member.character_id} from ${identity.name}`} onClick={() => unlinkMember(identity, member.chapter_id, member.character_id)} style={{ border: 0, background: "none", color: "#5b21b6", cursor: "pointer", fontWeight: 700 }}>×</button></span>)}</div>
+                  <div style={{ display: "grid", gap: 5, marginTop: 8 }}>{identityData.page_overrides.filter((item) => item.identity_id === identity.id).map((item) => <div key={`${item.chapter_id}:${item.page_number}:${item.character_id}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, color: "#475569", fontSize: "0.8rem", background: "#f8fafc", padding: "0.3rem 0.5rem", borderRadius: 5 }}><span>Page exception · {item.character_id} · {item.chapter_id} · p{item.page_number}</span><button type="button" disabled={loading} onClick={() => clearPageOverride(item.chapter_id, item.page_number, item.character_id)} style={{ border: "1px solid #cbd5e1", background: "white", borderRadius: 4, cursor: "pointer" }}>Use chapter default</button></div>)}</div>
+                </section>)}
+                {identityData.page_overrides.some((item) => item.identity_id === null) && <section style={{ border: "1px solid #e2e8f0", borderRadius: 7, padding: "0.8rem", marginTop: "0.7rem" }}><strong>Pages with no identity</strong>{identityData.page_overrides.filter((item) => item.identity_id === null).map((item) => <div key={`${item.chapter_id}:${item.page_number}:${item.character_id}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 6, color: "#475569", fontSize: "0.8rem" }}><span>{item.character_id} · {item.chapter_id} · p{item.page_number}</span><button type="button" disabled={loading} onClick={() => clearPageOverride(item.chapter_id, item.page_number, item.character_id)} style={{ border: "1px solid #cbd5e1", background: "white", borderRadius: 4, cursor: "pointer" }}>Use chapter default</button></div>)}</section>}
+              </div>
+            </div>
+          )}
+
           {/* Tab: Rename Character */}
           {activeTab === "rename" && (
             <form onSubmit={handleRenameSubmit} style={{ display: "grid", gap: "1rem" }}>
-              <h4>Rename Character Across Chapter</h4>
+              <h4>Rename Character Across {scopeLabel}</h4>
               <div>
                 <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.25rem" }}>
                   Current ID
@@ -386,9 +511,9 @@ export const CharacterRosterModal: React.FC<CharacterRosterModalProps> = ({
           {/* Tab: Merge Characters */}
           {activeTab === "merge" && (
             <form onSubmit={handleMergeSubmit} style={{ display: "grid", gap: "1rem" }}>
-              <h4>Merge Characters Across Chapter</h4>
+              <h4>Rewrite Character IDs Across {scopeLabel}</h4>
               <p style={{ fontSize: "0.85rem", color: "#64748b", margin: 0 }}>
-                This will replace all instances of the source character with the target character across all pages.
+                This changes saved OCR IDs and references. To keep both OCR variants, use the Identities tab instead.
               </p>
 
               <div>

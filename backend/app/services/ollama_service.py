@@ -7,6 +7,7 @@ request dispatching, response extraction, timeouts, and structured error handlin
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import logging
@@ -19,6 +20,11 @@ from PIL import Image
 from app.core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+# Cloud/proxy connections can occasionally close before returning response
+# headers. A single short retry protects against that transient failure without
+# multiplying the configured inference timeout.
+_DISCONNECT_RETRY_DELAY_SECONDS = 0.5
 
 
 # =====================================================================
@@ -246,7 +252,12 @@ class OllamaService:
             payload["format"] = format
 
         try:
-            response = await self._client.post("/api/generate", json=payload)
+            try:
+                response = await self._client.post("/api/generate", json=payload)
+            except httpx.RemoteProtocolError:
+                logger.warning("Ollama generate connection closed before response; retrying once")
+                await asyncio.sleep(_DISCONNECT_RETRY_DELAY_SECONDS)
+                response = await self._client.post("/api/generate", json=payload)
         except httpx.TimeoutException as exc:
             raise OllamaTimeoutError(
                 f"Ollama generate request timed out after {self.timeout}s (model={target_model})"

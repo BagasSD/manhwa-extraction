@@ -185,8 +185,15 @@ class MultiChapterBatchService:
 
                     page_num = page.page_number
 
+                    # The bulk retry action should leave healthy pages alone.
+                    if request.retry_failed_only and page.status not in ("failed", "manual_review"):
+                        job.total_pages_processed += 1
+                        if page.has_normalized_result:
+                            job.total_pages_completed += 1
+                        continue
+
                     # Skip already-completed pages unless force_all is set
-                    if request.skip_completed and not request.force_all:
+                    if request.skip_completed and not request.force_all and not request.retry_failed_only:
                         if page.has_normalized_result:
                             # Still pull characters from existing result into shared dict
                             try:

@@ -504,7 +504,7 @@ Do not introduce another model.
 
 Do not introduce another OCR provider.
 
-Do not add PaddleOCR/Tesseract as a replacement for Gemma.
+Text transcription uses the reviewed-box Tesseract pipeline; Ollama is reserved for visual context.
 
 Pillow/OpenCV may still be used for image preprocessing.
 

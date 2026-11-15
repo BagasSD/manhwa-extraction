@@ -5,15 +5,19 @@
 | Layer | Choice |
 |---|---|
 | Backend | Python, FastAPI |
-| Vision/OCR | Ollama, model `gemma4:31b-cloud` |
+| Visual context | Ollama, model `gemma4:31b-cloud` |
+| Text region proposals / OCR | OpenCV / Tesseract (`eng+ind`) after human review |
+| Chapter summary draft | Ollama local model `gemma4:e2b` by default; human-reviewed before use |
 | Image preprocessing | Pillow, OpenCV |
 | Validation | Pydantic |
 | Frontend | React, TypeScript, Vite |
 | Persistence | Filesystem JSON (no database) |
+| Script analysis and speech | Optional Google Gemini API |
 
-Explicitly **not** used unless requested later: PostgreSQL, Redis,
-Docker, authentication, cloud backend, vector database, any LLM other
-than Ollama, external OCR service. See `docs/PRD.md` §2.1.
+Explicitly **not** used: PostgreSQL, Redis, Docker, authentication,
+cloud application backend, vector database, or external OCR service.
+Gemini is limited to the optional Script Studio analysis and TTS features;
+Tesseract reads text from human-reviewed boxes. Ollama is reserved for visual context.
 
 ---
 
@@ -48,6 +52,8 @@ manhwa-context/
 │   │   │   └── chapter_context.py
 │   │   │
 │   │   ├── services/
+│   │   │   ├── gemini_provider.py   # Optional script analysis and TTS
+│   │   │   ├── script_service.py    # Local manifests, queue, export
 │   │   │   ├── ollama_service.py
 │   │   │   ├── image_service.py
 │   │   │   ├── extraction_service.py
@@ -106,6 +112,12 @@ manhwa-context/
 ├── README.md
 └── .gitignore
 ```
+
+Full-title script manifests are stored below
+`data/results/_projects/<project-id>/scripts/<script-id>/`; per-segment audio
+is kept beside its manifest and export archives are written below
+`data/exports/_projects/<project-id>/scripts/`. The TTS queue is sequential and
+reconstructed from each script's JSON job state on backend startup.
 
 Every service in `backend/app/services/` is a single-responsibility
 module — OCR/scene extraction logic must stay behind these services, not

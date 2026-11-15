@@ -150,12 +150,15 @@ export const PanelReviewView: React.FC<PanelReviewViewProps> = ({ chapterId, onB
   const reviewedCount = pages.length - unreviewedPages.length;
   const missingPages = pages.filter((p) => !p.panel_status || p.panel_status === "none");
   const pageInfo = pages.find((p) => p.page_number === currentPage);
+  const currentPageIndex = pages.findIndex((p) => p.page_number === currentPage);
+  const previousPage = currentPageIndex > 0 ? pages[currentPageIndex - 1] : null;
+  const nextPage = currentPageIndex >= 0 && currentPageIndex < pages.length - 1 ? pages[currentPageIndex + 1] : null;
   const pageStatus: PanelPageStatus = pageInfo?.panel_status ?? "none";
 
   const confirmLeave = () => !dirty || window.confirm("Discard unsaved panel changes on this page?");
 
   const goToPage = (pageNum: number) => {
-    if (pageNum < 1 || pageNum > pages.length || pageNum === currentPage || !confirmLeave()) return;
+    if (!pages.some((page) => page.page_number === pageNum) || pageNum === currentPage || !confirmLeave()) return;
     showPage(pageNum);
   };
 
@@ -200,7 +203,11 @@ export const PanelReviewView: React.FC<PanelReviewViewProps> = ({ chapterId, onB
         setCropResult(null);
         const data = await refreshChapter();
         setNotice(`Page ${currentPage} saved as reviewed (${saved.panels.length} panel(s)).`);
-        if (next && currentPage < data.pages.length) showPage(currentPage + 1);
+        if (next) {
+          const currentIndex = data.pages.findIndex((page) => page.page_number === currentPage);
+          const followingPage = currentIndex >= 0 ? data.pages[currentIndex + 1] : undefined;
+          if (followingPage) showPage(followingPage.page_number);
+        }
       } catch (err) {
         setNotice(`Save failed: ${(err as Error).message}`);
       } finally {
@@ -305,17 +312,17 @@ export const PanelReviewView: React.FC<PanelReviewViewProps> = ({ chapterId, onB
           </span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-          <button type="button" onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1} style={buttonStyle("#334155", currentPage <= 1)}>
+          <button type="button" onClick={() => previousPage && goToPage(previousPage.page_number)} disabled={!previousPage} style={buttonStyle("#334155", !previousPage)}>
             ◀ Prev
           </button>
           <span style={{ fontSize: "0.85rem" }}>
-            Page {currentPage} / {pages.length}
+            Page {currentPage} ({currentPageIndex + 1} / {pages.length})
           </span>
           <button
             type="button"
-            onClick={() => goToPage(currentPage + 1)}
-            disabled={currentPage >= pages.length}
-            style={buttonStyle("#334155", currentPage >= pages.length)}
+            onClick={() => nextPage && goToPage(nextPage.page_number)}
+            disabled={!nextPage}
+            style={buttonStyle("#334155", !nextPage)}
           >
             Next ▶
           </button>
@@ -510,8 +517,8 @@ export const PanelReviewView: React.FC<PanelReviewViewProps> = ({ chapterId, onB
             <button
               type="button"
               onClick={() => save(true)}
-              disabled={saving || currentPage >= pages.length}
-              style={buttonStyle("#1d4ed8", saving || currentPage >= pages.length)}
+              disabled={saving || !nextPage}
+              style={buttonStyle("#1d4ed8", saving || !nextPage)}
             >
               ✓ Save & next page ▶
             </button>

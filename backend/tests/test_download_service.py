@@ -95,6 +95,28 @@ class TestDownloadService:
         assert dest_dir.is_dir()
         assert len(list(dest_dir.glob("page-*.*"))) == 2
 
+    async def test_download_appends_chapter_number_to_detected_title(self, tmp_path: Path):
+        settings = _make_settings(tmp_path)
+        img_bytes = _make_test_image_bytes("PNG")
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/page.png"):
+                return httpx.Response(200, content=img_bytes, headers={"content-type": "image/png"})
+            return httpx.Response(
+                200,
+                text='<html><head><title>Detected Series</title></head><body><img src="/page.png" /></body></html>',
+                headers={"content-type": "text/html"},
+            )
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        service = DownloadService(settings=settings, client=client)
+        chapter = await service.download_chapter_from_url(
+            url="https://example.com/read/chapter",
+            chapter_number="3",
+        )
+
+        assert chapter.title == "Detected Series - 3"
+
     async def test_download_from_zip_archive(self, tmp_path: Path):
         settings = _make_settings(tmp_path)
         img1_bytes = _make_test_image_bytes("JPEG")
@@ -148,10 +170,10 @@ class TestDownloadAPI:
 
                 response = client.post(
                     "/chapters/download",
-                    json={"url": "https://example.com/manga/ch1", "title": "My Downloaded Chapter"},
+                    json={"url": "https://example.com/manga/ch1", "title": "My Downloaded Chapter", "chapter_number": "07"},
                 )
 
         assert response.status_code == 201
         data = response.json()
-        assert data["title"] == "My Downloaded Chapter"
+        assert data["title"] == "My Downloaded Chapter - 07"
         assert data["total_pages"] == 1

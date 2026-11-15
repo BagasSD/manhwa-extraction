@@ -4,6 +4,8 @@ import type { ChapterSummary } from "./types/context";
 import Home from "./pages/Home";
 import ChapterPage from "./pages/Chapter";
 import PanelReviewView from "./pages/PanelReviewView";
+import ScriptStudio from "./pages/ScriptStudio";
+import TextOcrReviewView from "./pages/TextOcrReviewView";
 
 type BackendStatus =
   | { state: "checking" }
@@ -13,10 +15,12 @@ type BackendStatus =
 function App() {
   const [backend, setBackend] = useState<BackendStatus>({ state: "checking" });
   const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
+  const [selectedScriptProject, setSelectedScriptProject] = useState<{ id: string; title: string } | null>(null);
   const [chapters, setChapters] = useState<ChapterSummary[]>([]);
   // Chapter screens: text/context review or the separate panel (Extract Image) review
-  const [chapterView, setChapterView] = useState<"context" | "panels">("context");
+  const [chapterView, setChapterView] = useState<"context" | "panels" | "text-ocr">("context");
   const openPanelReview = useCallback(() => setChapterView("panels"), []);
+  const openTextOcr = useCallback(() => setChapterView("text-ocr"), []);
 
   useEffect(() => {
     getHealth()
@@ -65,12 +69,21 @@ function App() {
     );
   }
 
+  if (selectedChapterId && chapterView === "text-ocr") {
+    return <TextOcrReviewView chapterId={selectedChapterId} chapters={chapters} onBack={() => setChapterView("context")} onOpenChapter={(id) => { setSelectedChapterId(id); setChapterView("text-ocr"); }} />;
+  }
+
+  if (selectedScriptProject) {
+    return <ScriptStudio projectId={selectedScriptProject.id} projectTitle={selectedScriptProject.title} onBack={() => setSelectedScriptProject(null)} />;
+  }
+
   if (selectedChapterId) {
     return (
       <ChapterPage
         chapterId={selectedChapterId}
         onBack={() => setSelectedChapterId(null)}
         onOpenPanelReview={openPanelReview}
+        onOpenTextOcr={openTextOcr}
         onPrevChapter={prevChapterId ? () => navigateToChapter(prevChapterId) : undefined}
         onNextChapter={nextChapterId ? () => navigateToChapter(nextChapterId) : undefined}
         hasPrevChapter={prevChapterId !== null}
@@ -104,6 +117,7 @@ function App() {
       </div>
 
       <Home
+        onSelectScriptProject={(id, title) => setSelectedScriptProject({ id, title })}
         onSelectChapter={(id) => {
           setChapterView("context");
           setSelectedChapterId(id);

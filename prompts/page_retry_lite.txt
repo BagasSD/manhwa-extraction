@@ -1,0 +1,1 @@
+Reinspect visual descriptions only. Do not read or mention text. Return texts as an empty array, has_text and ocr_confidence as null. Keep character IDs consistent and use only visible evidence. Return JSON only.

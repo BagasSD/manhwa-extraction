@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from "react";
 import type { ChapterSummary } from "../types/context";
-import { createChapter, downloadChapterFromUrl, listChapters } from "../services/api";
+import { createChapter, downloadChapterFromUrl, importShinigamiChapters, listChapters, type ShinigamiImportResult } from "../services/api";
 import { ChapterList } from "../components/ChapterList/ChapterList";
 
 interface HomeProps {
   onSelectChapter: (id: string) => void;
+  onSelectScriptProject: (projectId: string, projectTitle: string) => void;
 }
 
-export const Home: React.FC<HomeProps> = ({ onSelectChapter }) => {
+export const Home: React.FC<HomeProps> = ({ onSelectChapter, onSelectScriptProject }) => {
   const [chapters, setChapters] = useState<ChapterSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -39,13 +40,21 @@ export const Home: React.FC<HomeProps> = ({ onSelectChapter }) => {
     onSelectChapter(newChapter.id);
   };
 
+  const handleImportShinigami = async (payload: { url: string; title: string }): Promise<ShinigamiImportResult> => {
+    const result = await importShinigamiChapters(payload);
+    await fetchChapters();
+    return result;
+  };
+
   return (
     <div style={{ minHeight: "100vh", backgroundColor: "#f8fafc" }}>
       <ChapterList
         chapters={chapters}
         onSelectChapter={onSelectChapter}
+        onSelectScriptProject={onSelectScriptProject}
         onCreateChapter={handleCreateChapter}
         onDownloadChapter={handleDownloadChapter}
+        onImportShinigami={handleImportShinigami}
         onRefresh={fetchChapters}
         loading={loading}
       />
@@ -54,4 +63,3 @@ export const Home: React.FC<HomeProps> = ({ onSelectChapter }) => {
 };
 
 export default Home;
-

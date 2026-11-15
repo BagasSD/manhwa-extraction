@@ -9,6 +9,7 @@ import type {
   CropAllResult,
   ExtractedImage,
   KnownCharacter,
+  CharacterIdentityData,
   MultiChapterExtractRequest,
   MultiChapterJobStatus,
   PageContext,
@@ -16,9 +17,19 @@ import type {
   PageInfo,
   PagePanels,
   PanelDetectionStatus,
+  OcrTextBox,
+  PageTextBoxes,
+  OcrChapterStatus,
+  ChapterSummaryState,
+  ChapterSummaryDraft,
 } from "../types/context";
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+// In dev, route API calls through Vite so browsers running in an isolated
+// context (for example Orca) use the same origin and never resolve their own
+// localhost:8000. Production builds can still point directly at the API.
+export const API_BASE_URL = import.meta.env.DEV
+  ? "/api"
+  : import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
 export interface HealthResponse {
   status: string;
@@ -70,6 +81,7 @@ export async function createChapter(payload: {
 export async function downloadChapterFromUrl(payload: {
   url: string;
   title?: string;
+  chapter_number?: string;
   id?: string;
   custom_headers?: Record<string, string>;
 }): Promise<Chapter> {
@@ -81,6 +93,28 @@ export async function downloadChapterFromUrl(payload: {
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
     throw new Error(errorData.detail || `Failed to download chapter: ${response.statusText}`);
+  }
+  return response.json();
+}
+
+export interface ShinigamiImportResult {
+  imported: ChapterSummary[];
+  failed: { chapter: string; error: string }[];
+  total: number;
+}
+
+export async function importShinigamiChapters(payload: {
+  url: string;
+  title: string;
+}): Promise<ShinigamiImportResult> {
+  const response = await fetch(`${API_BASE_URL}/chapters/import/shinigami`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.detail || `Gagal import Shinigami: ${response.statusText}`);
   }
   return response.json();
 }
@@ -113,6 +147,27 @@ export async function getPage(chapterId: string, pageNum: number): Promise<PageD
 
 export function getPageImageUrl(chapterId: string, pageNum: number): string {
   return `${API_BASE_URL}/chapters/${chapterId}/pages/${pageNum}/image`;
+}
+
+export async function getCharacterIdentities(title: string): Promise<CharacterIdentityData> {
+  const response = await fetch(`${API_BASE_URL}/projects/character-identities?title=${encodeURIComponent(title)}`);
+  if (!response.ok) throw new Error(`Failed to load character identities: ${response.statusText}`);
+  const result: CharacterIdentityData = await response.json();
+  return { identities: result.identities || [], page_overrides: result.page_overrides || [] };
+}
+
+export async function saveCharacterIdentities(title: string, data: CharacterIdentityData): Promise<CharacterIdentityData> {
+  const response = await fetch(`${API_BASE_URL}/projects/character-identities?title=${encodeURIComponent(title)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.detail || `Failed to save character identities: ${response.statusText}`);
+  }
+  const result: CharacterIdentityData = await response.json();
+  return { identities: result.identities || [], page_overrides: result.page_overrides || [] };
 }
 
 export async function deletePage(
@@ -450,7 +505,80 @@ export async function listExtractedImages(chapterId: string): Promise<ExtractedI
   return response.json();
 }
 
+/* ---------- Text box review and Tesseract OCR ---------- */
+export async function detectTextBoxes(chapterId: string, pageNum: number): Promise<PageTextBoxes> {
+  const response = await fetch(`${API_BASE_URL}/chapters/${chapterId}/text-ocr/pages/${pageNum}/detect`, { method: "POST" });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `Text region detection failed: ${response.statusText}`);
+  return response.json();
+}
+export async function detectChapterTextBoxes(chapterId: string): Promise<PageTextBoxes[]> {
+  const response = await fetch(`${API_BASE_URL}/chapters/${chapterId}/text-ocr/detect`, { method: "POST" });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `Chapter box detection failed: ${response.statusText}`);
+  return response.json();
+}
+export async function getPageTextBoxes(chapterId: string, pageNum: number): Promise<PageTextBoxes | null> {
+  const response = await fetch(`${API_BASE_URL}/chapters/${chapterId}/pages/${pageNum}/text-boxes`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Failed to load text boxes: ${response.statusText}`);
+  return response.json();
+}
+export async function savePageTextBoxes(chapterId: string, pageNum: number, boxes: OcrTextBox[]): Promise<PageTextBoxes> {
+  const response = await fetch(`${API_BASE_URL}/chapters/${chapterId}/pages/${pageNum}/text-boxes`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ boxes }),
+  });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `Failed to save text boxes: ${response.statusText}`);
+  return response.json();
+}
+export async function runChapterOcr(chapterId: string): Promise<OcrChapterStatus> {
+  const response = await fetch(`${API_BASE_URL}/chapters/${chapterId}/text-ocr/run`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ language: "eng+ind" }),
+  });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `Could not start OCR: ${response.statusText}`);
+  return response.json();
+}
+export async function getChapterOcrStatus(chapterId: string): Promise<OcrChapterStatus> {
+  const response = await fetch(`${API_BASE_URL}/chapters/${chapterId}/text-ocr/status`);
+  if (!response.ok) throw new Error(`Could not read OCR status: ${response.statusText}`);
+  return response.json();
+}
+export function getTextOcrExportUrl(chapterIds: string[]): string {
+  const query = new URLSearchParams(); chapterIds.forEach((id) => query.append("chapter_ids", id));
+  return `${API_BASE_URL}/text-ocr/export/txt?${query.toString()}`;
+}
+export async function getChapterSummary(chapterId: string): Promise<ChapterSummaryState> {
+  const response = await fetch(`${API_BASE_URL}/chapters/${chapterId}/summary`);
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `Failed to load chapter summary: ${response.statusText}`);
+  return response.json();
+}
+export async function saveChapterSummary(chapterId: string, summary: string): Promise<ChapterSummaryState> {
+  const response = await fetch(`${API_BASE_URL}/chapters/${chapterId}/summary`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ summary }),
+  });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `Failed to save chapter summary: ${response.statusText}`);
+  return response.json();
+}
+export async function draftChapterSummary(chapterId: string): Promise<ChapterSummaryDraft> {
+  const response = await fetch(`${API_BASE_URL}/chapters/${chapterId}/summary/draft`, { method: "POST" });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = typeof body.detail === "string" ? body.detail : body.detail?.message;
+    const error = new Error(detail || `Failed to draft chapter summary: ${response.statusText}`) as Error & { missingOcrPages?: number[] };
+    error.missingOcrPages = body.detail?.missing_ocr_pages;
+    throw error;
+  }
+  return response.json();
+}
+export async function downloadTextOcrExport(chapterIds: string[]): Promise<Blob> {
+  const response = await fetch(getTextOcrExportUrl(chapterIds));
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const error = new Error(body.detail?.message || body.detail || `Export failed: ${response.statusText}`) as Error & { missingSummaries?: { id: string; title: string }[] };
+    error.missingSummaries = body.detail?.missing_summaries;
+    throw error;
+  }
+  return response.blob();
+}
+
 export function getExtractedImageUrl(chapterId: string, filename: string): string {
   return `${API_BASE_URL}/chapters/${chapterId}/extracted-images/${encodeURIComponent(filename)}`;
 }
-

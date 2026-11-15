@@ -1,13 +1,6 @@
 Re-check the provided manhwa page and return valid JSON with the same structure: has_text, characters, texts, scene, visual_summary, ocr_confidence.
 
-Focus on:
-- missing or incorrect text: every visible text goes into "texts", word for word
-- OCR accuracy
-- text type
-- speaker
-- target
-- reading order
-- character consistency
+Focus on visual descriptions only. This step does not perform OCR.
 - expression
 - emotion
 - action
@@ -15,9 +8,9 @@ Focus on:
 
 Rules:
 - Use only visually supported information.
-- Do not invent unreadable text.
+- Do not read, transcribe, classify, or mention visible writing.
+- Return texts as an empty array, and has_text and ocr_confidence as null.
 - Do not invent names or events.
-- Do not translate text.
 - Use null when unknown.
 - Preserve uncertainty.
 - Do not explain reasoning.

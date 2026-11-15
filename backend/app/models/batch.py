@@ -40,6 +40,7 @@ class MultiChapterExtractRequest(BaseModel):
     chapter_ids: list[str] = Field(..., description="Ordered list of chapter IDs to process")
     skip_completed: bool = Field(True, description="Skip pages that already have extracted results")
     force_all: bool = Field(False, description="Force re-extraction of all pages even if completed")
+    retry_failed_only: bool = Field(False, description="Only retry failed or manual-review pages in selected chapters")
     max_retries_per_page: int = Field(2, description="Max retry attempts on schema or model error per page")
 
 

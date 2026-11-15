@@ -53,17 +53,12 @@ Karena saya belum bisa membuka isi repo langsung, rencana ini disusun sebagai **
 
 ---
 
-## 5. Fase 4 — Pisahkan OCR dari Reasoning (rekomendasi arsitektur jangka menengah)
+## 5. Box review dan OCR Tesseract
 
-Alih-alih membebankan satu model untuk "baca teks + susun JSON terstruktur" sekaligus, pecah jadi dua tahap:
-
-1. **Tahap OCR** — pakai tool OCR khusus komik/manga:
-   - `manga-ocr` (khusus teks Jepang di manga, cukup akurat untuk font komik)
-   - `PaddleOCR` atau `EasyOCR` (lebih general, bisa untuk teks Latin/Indo)
-   - Hasilnya: daftar teks mentah + koordinat bounding box per halaman.
-2. **Tahap Reasoning (LLM/Ollama)** — model vision-LLM hanya bertugas: menghubungkan teks hasil OCR ke karakter yang bicara, menentukan jenis teks (dialog/narasi/SFX), dan menyusun `visual_summary`. Model tidak lagi harus "membaca" sendiri — cukup mencocokkan teks yang sudah diekstrak dengan konteks visual.
-
-Ini biasanya jauh lebih andal daripada mengandalkan OCR bawaan vision-LLM lokal, yang memang lemah untuk teks kecil/stylized.
+OpenCV mengusulkan box kandidat per halaman tanpa membaca teks. Pengguna
+menambah, mengubah, menghapus, dan menetapkan pemilik box; box SFX/noise dapat
+dikecualikan. Tesseract membaca box yang sudah direview setelah pengguna
+menjalankan OCR chapter. Ollama hanya dipakai untuk deskripsi visual.
 
 ---
 
@@ -118,9 +113,9 @@ Checkbox di atas yang dicentang sudah diimplementasikan di kode. Yang belum dice
 
 Default `EXTRACTION_PREPROCESS_MODE` tetap `original` sampai benchmark dengan model asli membuktikan `tiled` lebih baik (PRD §15). Mode `tiled` tetap dipakai otomatis sebagai eskalasi saat teks terlewat.
 
-### Fase 4: sengaja belum dikerjakan
+### Fase 4: diimplementasikan sebagai pipeline box review
 
-Memisahkan OCR ke `manga-ocr`/`PaddleOCR`/`EasyOCR` bertentangan dengan arsitektur yang berlaku ("Ollama `gemma4:31b-cloud` adalah satu-satunya engine vision/OCR", lihat README, `docs/ARCHITECTURE.md`, dan tabel guardrail di `docs/TASKS.md`). Rencana ini juga hanya menjalankan Fase 4 kalau Fase 2–3 masih gagal, dan itu baru bisa diketahui setelah dijalankan dengan model asli. Ada dua opsi kalau nanti diperlukan: (a) dua tahap dengan Gemma saja (pass OCR per segmen, lalu pass reasoning), atau (b) menambah engine OCR terpisah, yang berarti mengubah keputusan arsitektur.
+OCR berjalan hanya setelah semua halaman yang dipilih tersimpan sebagai reviewed.
 
 ### Langkah berikutnya (butuh model asli)
 

@@ -33,6 +33,32 @@ export interface KnownCharacter {
   first_seen_page: number;
   occurrences: number;
   pages: number[];
+  representative_expression?: string | null;
+  representative_emotion?: string | null;
+  representative_action?: string | null;
+}
+
+export interface CharacterIdentityMember {
+  chapter_id: string;
+  character_id: string;
+}
+
+export interface CharacterIdentity {
+  id: string;
+  name: string;
+  members: CharacterIdentityMember[];
+}
+
+export interface CharacterIdentityPageOverride {
+  chapter_id: string;
+  character_id: string;
+  page_number: number;
+  identity_id: string | null;
+}
+
+export interface CharacterIdentityData {
+  identities: CharacterIdentity[];
+  page_overrides: CharacterIdentityPageOverride[];
 }
 
 export interface TextRegion {
@@ -146,6 +172,7 @@ export interface MultiChapterExtractRequest {
   chapter_ids: string[];
   skip_completed?: boolean;
   force_all?: boolean;
+  retry_failed_only?: boolean;
   max_retries_per_page?: number;
 }
 
@@ -304,6 +331,46 @@ export interface PanelDetectionStatus {
   current_page: number | null;
   message: string | null;
   error: string | null;
+}
+
+export interface OcrTextBox {
+  id: string;
+  bbox: number[];
+  source: "detected" | "manual";
+  speaker_id: string | null;
+  speaker_name: string | null;
+  utterance: "spoken" | "thought";
+  text: string;
+  confidence: number | null;
+  excluded: boolean;
+  ocr_done: boolean;
+}
+export interface PageTextBoxes {
+  page: number;
+  image_width: number;
+  image_height: number;
+  reviewed: boolean;
+  boxes: OcrTextBox[];
+  updated_at: string;
+}
+export interface OcrChapterStatus {
+  chapter_id: string;
+  status: "idle" | "running" | "completed" | "failed";
+  total_pages: number;
+  processed_pages: number;
+  processed_boxes: number;
+  current_page: number | null;
+  message: string | null;
+  error: string | null;
+}
+export interface ChapterSummaryState {
+  chapter_id: string;
+  title: string;
+  summary: string;
+}
+export interface ChapterSummaryDraft {
+  summary: string;
+  missing_visual_pages: number[];
 }
 
 export interface CropAllResult {

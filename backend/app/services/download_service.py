@@ -62,6 +62,7 @@ class DownloadService:
         self,
         url: str,
         title: str | None = None,
+        chapter_number: str | None = None,
         chapter_id: str | None = None,
         custom_headers: dict[str, str] | None = None,
     ) -> Chapter:
@@ -106,6 +107,9 @@ class DownloadService:
             # Determine title if not provided
             if not effective_title:
                 effective_title = self._extract_title_from_html(res.text) or parsed_url.path.strip("/").split("/")[-1] or "Downloaded Chapter"
+
+            if chapter_number and chapter_number.strip():
+                effective_title = f"{effective_title} - {chapter_number.strip()}"
 
             slug = chapter_id or ChapterService.slugify(effective_title)
 

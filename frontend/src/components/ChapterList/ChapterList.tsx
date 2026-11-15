@@ -1,16 +1,21 @@
 import React, { useCallback, useEffect, useState } from "react";
 import type { ChapterSummary, MultiChapterJobStatus } from "../../types/context";
+import type { ShinigamiImportResult } from "../../services/api";
+import { ProjectFolder } from "./ProjectFolder";
 import {
   cancelMultiExtraction,
   getMultiExtractStatus,
+  startBatchExtraction,
   startMultiChapterExtraction,
 } from "../../services/api";
 
 interface ChapterListProps {
   chapters: ChapterSummary[];
   onSelectChapter: (id: string) => void;
+  onSelectScriptProject: (projectId: string, projectTitle: string) => void;
   onCreateChapter: (data: { title: string; source_path: string }) => Promise<void>;
-  onDownloadChapter?: (data: { url: string; title?: string; id?: string }) => Promise<void>;
+  onDownloadChapter?: (data: { url: string; title?: string; chapter_number?: string; id?: string }) => Promise<void>;
+  onImportShinigami?: (data: { url: string; title: string }) => Promise<ShinigamiImportResult>;
   onRefresh?: () => void;
   loading: boolean;
 }
@@ -30,11 +35,18 @@ const makeRow = (): UrlRow => ({
   status: "idle",
 });
 
+type ChapterTab = "all" | "completed" | "failed";
+
+const getProjectTitle = (chapterTitle: string): string =>
+  chapterTitle.replace(/\s*(?:[-–—]\s*)?(?:(?:chapter|ch\.?)\s*)?#?\d+\s*$/i, "").trim() || chapterTitle;
+
 export const ChapterList: React.FC<ChapterListProps> = ({
   chapters,
   onSelectChapter,
+  onSelectScriptProject,
   onCreateChapter,
   onDownloadChapter,
+  onImportShinigami,
   onRefresh,
   loading,
 }) => {
@@ -53,6 +65,9 @@ export const ChapterList: React.FC<ChapterListProps> = ({
   // Multi-chapter running status
   const [multiJob, setMultiJob] = useState<MultiChapterJobStatus | null>(null);
   const [cancellingJob, setCancellingJob] = useState(false);
+  const [activeTab, setActiveTab] = useState<ChapterTab>("all");
+  const [retryingChapterId, setRetryingChapterId] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
 
   // Local folder registration state
   const [title, setTitle] = useState("");
@@ -62,9 +77,17 @@ export const ChapterList: React.FC<ChapterListProps> = ({
 
   // Bulk URL download state
   const [downloadTitle, setDownloadTitle] = useState("");
+  const [numberingMode, setNumberingMode] = useState<"automatic" | "manual">("automatic");
+  const [chapterStartNumber, setChapterStartNumber] = useState("1");
   const [urlRows, setUrlRows] = useState<UrlRow[]>([makeRow()]);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [showShinigamiModal, setShowShinigamiModal] = useState(false);
+  const [shinigamiUrl, setShinigamiUrl] = useState("");
+  const [shinigamiTitle, setShinigamiTitle] = useState("");
+  const [shinigamiImporting, setShinigamiImporting] = useState(false);
+  const [shinigamiError, setShinigamiError] = useState<string | null>(null);
+  const [shinigamiResult, setShinigamiResult] = useState<ShinigamiImportResult | null>(null);
 
   // Check multi-extract status on mount and poll when running
   const fetchJobStatus = useCallback(async () => {
@@ -150,6 +173,66 @@ export const ChapterList: React.FC<ChapterListProps> = ({
     }
   };
 
+  const handleRetryFailedPages = async (chapterId: string) => {
+    try {
+      setRetryingChapterId(chapterId);
+      setRetryError(null);
+      await startBatchExtraction(chapterId, { retry_failed_only: true });
+      onSelectChapter(chapterId);
+    } catch (err) {
+      setRetryError((err as Error).message || "Could not start retry.");
+    } finally {
+      setRetryingChapterId(null);
+    }
+  };
+
+  const handleRetryAllFailed = async () => {
+    if (failedChapters.length === 0) return;
+    try {
+      setBulkStarting(true);
+      setRetryError(null);
+      const status = await startMultiChapterExtraction({
+        chapter_ids: failedChapters.map((chapter) => chapter.id),
+        skip_completed: true,
+        retry_failed_only: true,
+      });
+      setMultiJob(status);
+    } catch (err) {
+      setRetryError((err as Error).message || "Could not start retry.");
+    } finally {
+      setBulkStarting(false);
+    }
+  };
+
+  const failedChapters = chapters.filter((chapter) => chapter.failed_pages > 0);
+  const failedPageCount = failedChapters.reduce((count, chapter) => count + chapter.failed_pages, 0);
+  const completedChapters = chapters.filter(
+    (chapter) =>
+      chapter.total_pages > 0 &&
+      chapter.completed_pages >= chapter.total_pages &&
+      chapter.failed_pages === 0,
+  );
+  const visibleChapters = activeTab === "failed"
+    ? failedChapters
+    : activeTab === "completed"
+      ? completedChapters
+      : chapters;
+  const visibleProjects = Array.from(
+    chapters.reduce((groups, chapter) => {
+      const title = getProjectTitle(chapter.title);
+      const key = title.toLocaleLowerCase();
+      const group = groups.get(key) || {
+        title,
+        chapters: [] as ChapterSummary[],
+        allChapters: [] as ChapterSummary[],
+      };
+      group.allChapters.push(chapter);
+      if (visibleChapters.some((visible) => visible.id === chapter.id)) group.chapters.push(chapter);
+      groups.set(key, group);
+      return groups;
+    }, new Map<string, { title: string; chapters: ChapterSummary[]; allChapters: ChapterSummary[] }>()),
+  ).map(([, project]) => project).filter((project) => project.chapters.length > 0);
+
   const addRow = () => setUrlRows((prev) => [...prev, makeRow()]);
   const removeRow = (id: string) =>
     setUrlRows((prev) => (prev.length > 1 ? prev.filter((r) => r.id !== id) : prev));
@@ -183,15 +266,25 @@ export const ChapterList: React.FC<ChapterListProps> = ({
     setDownloading(true);
     setDownloadError(null);
 
-    for (const row of validRows) {
+    const automaticStart = Number(chapterStartNumber);
+    if (numberingMode === "automatic" && (!chapterStartNumber.trim() || !Number.isInteger(automaticStart) || automaticStart < 0)) {
+      setDownloadError("Masukkan nomor awal berupa bilangan bulat nol atau lebih.");
+      setDownloading(false);
+      return;
+    }
+
+    for (const [index, row] of validRows.entries()) {
       updateRow(row.id, { status: "downloading", error: undefined });
-      const chNum = row.chapterNum.trim();
-      const titleSuffix = chNum ? ` - ${chNum.padStart(2, "0")}` : "";
-      const fullTitle = downloadTitle.trim()
-        ? `${downloadTitle.trim()}${titleSuffix}`
-        : undefined;
+      const chNum = numberingMode === "automatic"
+        ? String(automaticStart + index)
+        : row.chapterNum.trim();
+      const chapterNumber = numberingMode === "manual" && chNum ? chNum.padStart(2, "0") : chNum;
       try {
-        await onDownloadChapter({ url: row.url.trim(), title: fullTitle });
+        await onDownloadChapter({
+          url: row.url.trim(),
+          title: downloadTitle.trim() || undefined,
+          chapter_number: chapterNumber || undefined,
+        });
         updateRow(row.id, { status: "done" });
       } catch (err) {
         updateRow(row.id, { status: "error", error: (err as Error).message });
@@ -203,13 +296,39 @@ export const ChapterList: React.FC<ChapterListProps> = ({
 
   const resetDownloadModal = () => {
     setDownloadTitle("");
+    setNumberingMode("automatic");
+    setChapterStartNumber("1");
     setUrlRows([makeRow()]);
     setDownloadError(null);
     setShowDownloadModal(false);
   };
 
+  const handleShinigamiImport = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!onImportShinigami || !shinigamiUrl.trim() || !shinigamiTitle.trim()) return;
+    setShinigamiImporting(true);
+    setShinigamiError(null);
+    setShinigamiResult(null);
+    try {
+      setShinigamiResult(await onImportShinigami({ url: shinigamiUrl.trim(), title: shinigamiTitle.trim() }));
+    } catch (err) {
+      setShinigamiError((err as Error).message || "Import Shinigami gagal.");
+    } finally {
+      setShinigamiImporting(false);
+    }
+  };
+
+  const closeShinigamiModal = () => {
+    if (shinigamiImporting) return;
+    setShowShinigamiModal(false);
+    setShinigamiUrl("");
+    setShinigamiTitle("");
+    setShinigamiError(null);
+    setShinigamiResult(null);
+  };
+
   const selectedChaptersList = chapters.filter((c) => selectedIds.has(c.id));
-  const isMultiJobActive = multiJob && multiJob.status === "running";
+  const isMultiJobActive = multiJob?.status === "running";
 
   return (
     <div style={{ maxWidth: "900px", margin: "0 auto", padding: "1.5rem" }}>
@@ -389,6 +508,13 @@ export const ChapterList: React.FC<ChapterListProps> = ({
           >
             <span>📥</span> Download from URL
           </button>
+          {onImportShinigami && <button
+            type="button"
+            onClick={() => setShowShinigamiModal(true)}
+            style={{ backgroundColor: "#7c3aed", color: "#fff", border: "none", borderRadius: "6px", padding: "0.6rem 1.2rem", fontSize: "0.95rem", fontWeight: 600, cursor: "pointer" }}
+          >
+            Import dari Shinigami
+          </button>}
           <button
             type="button"
             onClick={() => setShowModal(true)}
@@ -512,8 +638,65 @@ export const ChapterList: React.FC<ChapterListProps> = ({
         </div>
       )}
 
+      {!loading && chapters.length > 0 && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", borderBottom: "1px solid #e2e8f0", paddingBottom: "0.5rem" }}>
+          <div style={{ display: "flex", gap: "0.5rem" }}>
+            {([
+              ["all", "All", chapters.length],
+              ["completed", "Completed", completedChapters.length],
+              ["failed", "Failed", failedChapters.length],
+            ] as const).map(([tab, label, count]) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setActiveTab(tab)}
+                aria-pressed={activeTab === tab}
+                style={{
+                  padding: "0.5rem 0.85rem",
+                  border: "1px solid",
+                  borderColor: activeTab === tab ? "#2563eb" : "#cbd5e1",
+                  borderRadius: "6px",
+                  backgroundColor: activeTab === tab ? "#eff6ff" : "#fff",
+                  color: activeTab === tab ? "#1d4ed8" : "#475569",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {label} <span style={{ opacity: 0.75 }}>({count})</span>
+              </button>
+            ))}
+          </div>
+          {activeTab === "failed" && failedChapters.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleRetryAllFailed()}
+              disabled={bulkStarting || multiJob?.status === "running"}
+              style={{
+                padding: "0.5rem 0.85rem",
+                border: "none",
+                borderRadius: "6px",
+                backgroundColor: bulkStarting || multiJob?.status === "running" ? "#94a3b8" : "#ea580c",
+                color: "#fff",
+                fontWeight: 600,
+                cursor: bulkStarting || multiJob?.status === "running" ? "wait" : "pointer",
+              }}
+            >
+              {bulkStarting ? "Starting retry…" : `Retry all failed (${failedPageCount} pages)`}
+            </button>
+          )}
+        </div>
+      )}
+
+      {retryError && (
+        <div role="alert" style={{ color: "#b91c1c", backgroundColor: "#fef2f2", padding: "0.75rem", borderRadius: "6px" }}>
+          {retryError}
+        </div>
+      )}
+
       <div style={{ display: "grid", gap: "1rem" }}>
-        {chapters.map((ch) => {
+        {visibleProjects.map((project) => (
+          <ProjectFolder key={project.title} title={project.title} chapters={project.chapters} onSelectScriptProject={onSelectScriptProject}>
+            {project.chapters.map((ch) => {
           const progressPercent =
             ch.total_pages > 0 ? Math.round((ch.completed_pages / ch.total_pages) * 100) : 0;
           const isSelected = selectedIds.has(ch.id);
@@ -596,11 +779,46 @@ export const ChapterList: React.FC<ChapterListProps> = ({
                     }}
                   />
                 </div>
+
+                {activeTab === "failed" && ch.failed_pages > 0 && (
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem", marginTop: "0.75rem" }}>
+                    <span style={{ color: "#b91c1c", fontSize: "0.9rem" }}>
+                      {ch.failed_pages} page{ch.failed_pages === 1 ? "" : "s"} need OCR retry
+                    </span>
+                    <button
+                      type="button"
+                      disabled={retryingChapterId === ch.id}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleRetryFailedPages(ch.id);
+                      }}
+                      style={{
+                        padding: "0.45rem 0.75rem",
+                        border: "none",
+                        borderRadius: "5px",
+                        backgroundColor: retryingChapterId === ch.id ? "#94a3b8" : "#ea580c",
+                        color: "#fff",
+                        fontWeight: 600,
+                        cursor: retryingChapterId === ch.id ? "wait" : "pointer",
+                      }}
+                    >
+                      {retryingChapterId === ch.id ? "Starting retry…" : "Retry failed pages"}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           );
-        })}
+            })}
+          </ProjectFolder>
+        ))}
       </div>
+
+      {!loading && chapters.length > 0 && visibleChapters.length === 0 && (
+        <p style={{ color: "#64748b", textAlign: "center", padding: "2rem" }}>
+          No {activeTab} chapters.
+        </p>
+      )}
 
       {/* ── Modal: Register local chapter ─────────────────────────────── */}
       {showModal && (
@@ -754,8 +972,7 @@ export const ChapterList: React.FC<ChapterListProps> = ({
               <h3 style={{ margin: 0, fontSize: "1.25rem", color: "#0f172a" }}>Bulk Download Chapters</h3>
             </div>
             <p style={{ margin: "0 0 1.25rem", color: "#64748b", fontSize: "0.85rem" }}>
-              Add one row per chapter. Titles will be formed as{" "}
-              <code>Title - 01</code>, <code>Title - 02</code>, etc.
+              Add one URL per chapter. Automatic numbering follows the order of filled URL rows; manual numbering is available too.
               Images are stored into <code>data/chapters/</code>.
             </p>
 
@@ -797,6 +1014,24 @@ export const ChapterList: React.FC<ChapterListProps> = ({
                 />
               </div>
 
+              <fieldset style={{ border: "1px solid #e2e8f0", borderRadius: "6px", padding: "0.75rem", margin: "0 0 1.25rem" }}>
+                <legend style={{ padding: "0 0.35rem", fontSize: "0.85rem", fontWeight: 600, color: "#334155" }}>Chapter numbering</legend>
+                <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "center" }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.9rem" }}>
+                    <input type="radio" name="bulk-numbering-mode" checked={numberingMode === "automatic"} onChange={() => setNumberingMode("automatic")} disabled={downloading} />
+                    Automatic
+                  </label>
+                  <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.9rem" }}>
+                    <input type="radio" name="bulk-numbering-mode" checked={numberingMode === "manual"} onChange={() => setNumberingMode("manual")} disabled={downloading} />
+                    Manual
+                  </label>
+                  {numberingMode === "automatic" && <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.85rem", color: "#475569" }}>
+                    Start at
+                    <input type="number" min="0" step="1" value={chapterStartNumber} onChange={(event) => setChapterStartNumber(event.target.value)} disabled={downloading} style={{ width: "5rem", padding: "0.4rem", borderRadius: "5px", border: "1px solid #cbd5e1" }} />
+                  </label>}
+                </div>
+              </fieldset>
+
               {/* Column headers */}
               <div
                 style={{
@@ -806,18 +1041,21 @@ export const ChapterList: React.FC<ChapterListProps> = ({
                   marginBottom: "0.35rem",
                 }}
               >
-                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "#475569" }}>Chapter #</span>
+                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "#475569" }}>{numberingMode === "automatic" ? "Auto #" : "Chapter #"}</span>
                 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "#475569" }}>URL</span>
                 <span />
               </div>
 
               {/* URL rows */}
               <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "1rem" }}>
-                {urlRows.map((row) => {
+                {urlRows.map((row, rowIndex) => {
                   const statusIcon =
                     row.status === "downloading" ? "⏳"
                     : row.status === "done" ? "✅"
                     : row.status === "error" ? "❌"
+                    : null;
+                  const automaticChapterNumber = row.url.trim() && chapterStartNumber.trim()
+                    ? Number(chapterStartNumber || 1) + urlRows.slice(0, rowIndex).filter((candidate) => candidate.url.trim()).length
                     : null;
 
                   return (
@@ -831,20 +1069,20 @@ export const ChapterList: React.FC<ChapterListProps> = ({
                         }}
                       >
                         {/* Chapter number */}
-                        <input
-                          type="text"
-                          placeholder="01"
-                          value={row.chapterNum}
-                          onChange={(e) => updateRow(row.id, { chapterNum: e.target.value })}
-                          disabled={downloading}
-                          style={{
-                            padding: "0.55rem 0.5rem",
-                            borderRadius: "6px",
-                            border: "1px solid #cbd5e1",
-                            fontSize: "0.9rem",
-                            textAlign: "center",
-                          }}
-                        />
+                        {numberingMode === "automatic" ? (
+                          <span aria-label={automaticChapterNumber === null ? "Chapter number assigned when a URL is added" : `Automatic chapter ${automaticChapterNumber}`} style={{ padding: "0.55rem 0.5rem", color: "#475569", fontSize: "0.9rem", textAlign: "center" }}>
+                            {automaticChapterNumber === null ? "—" : String(automaticChapterNumber)}
+                          </span>
+                        ) : (
+                          <input
+                            type="text"
+                            placeholder="01"
+                            value={row.chapterNum}
+                            onChange={(e) => updateRow(row.id, { chapterNum: e.target.value })}
+                            disabled={downloading}
+                            style={{ padding: "0.55rem 0.5rem", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.9rem", textAlign: "center" }}
+                          />
+                        )}
 
                         {/* Status icon + URL */}
                         <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
@@ -963,6 +1201,34 @@ export const ChapterList: React.FC<ChapterListProps> = ({
                     ? `Downloading… (${urlRows.filter((r) => r.status === "done").length}/${urlRows.filter((r) => r.url.trim()).length})`
                     : "Start Download"}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showShinigamiModal && (
+        <div style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: "1rem" }}>
+          <div style={{ backgroundColor: "#fff", color: "#0f172a", borderRadius: "8px", padding: "2rem", width: "100%", maxWidth: "600px", maxHeight: "90vh", overflowY: "auto", boxShadow: "0 10px 25px rgba(0,0,0,0.15)" }}>
+            <h3 style={{ margin: "0 0 0.5rem", fontSize: "1.25rem" }}>Import dari Shinigami</h3>
+            <p style={{ margin: "0 0 1.25rem", color: "#64748b", fontSize: "0.875rem" }}>
+              Masukkan URL API daftar chapter dan judul seri. Chapter akan diurutkan berdasarkan nomor dan disimpan ke daftar aplikasi.
+            </p>
+            {shinigamiError && <div role="alert" style={{ padding: "0.75rem", marginBottom: "1rem", backgroundColor: "#fee2e2", color: "#991b1b", borderRadius: "6px", fontSize: "0.85rem" }}>{shinigamiError}</div>}
+            <form onSubmit={handleShinigamiImport}>
+              <label style={{ display: "block", marginBottom: "0.35rem", fontWeight: 600, fontSize: "0.9rem" }}>Judul seri</label>
+              <input required value={shinigamiTitle} onChange={(event) => setShinigamiTitle(event.target.value)} disabled={shinigamiImporting} placeholder="Contoh: Solo Leveling" style={{ width: "100%", padding: "0.6rem", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box", marginBottom: "1rem" }} />
+              <label style={{ display: "block", marginBottom: "0.35rem", fontWeight: 600, fontSize: "0.9rem" }}>URL API daftar chapter</label>
+              <input required type="url" value={shinigamiUrl} onChange={(event) => setShinigamiUrl(event.target.value)} disabled={shinigamiImporting} placeholder="https://api.shngm.io/v1/chapter/{manga_id}/list?page=1&page_size=24&sort_by=chapter_number&sort_order=desc" style={{ width: "100%", padding: "0.6rem", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box", marginBottom: "1rem" }} />
+              {shinigamiImporting && <p role="status" style={{ color: "#6d28d9", fontSize: "0.9rem" }}>Mengambil daftar dan mengunduh chapter secara berurutan…</p>}
+              {shinigamiResult && <div role="status" style={{ padding: "0.8rem", marginBottom: "1rem", backgroundColor: shinigamiResult.failed.length ? "#fffbeb" : "#f0fdf4", borderRadius: "6px", fontSize: "0.85rem" }}>
+                <strong>Import selesai: {shinigamiResult.imported.length}/{shinigamiResult.total} chapter berhasil.</strong>
+                {shinigamiResult.imported.length > 0 && <div style={{ marginTop: "0.5rem", maxHeight: "140px", overflow: "auto" }}>{shinigamiResult.imported.map((chapter) => <div key={chapter.id}>✓ {chapter.title} ({chapter.total_pages} halaman)</div>)}</div>}
+                {shinigamiResult.failed.map((failure) => <div key={failure.chapter} style={{ color: "#b91c1c", marginTop: "0.35rem" }}>Chapter {failure.chapter}: {failure.error}</div>)}
+              </div>}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.75rem" }}>
+                <button type="button" onClick={closeShinigamiModal} disabled={shinigamiImporting} style={{ padding: "0.6rem 1rem", borderRadius: "6px", border: "1px solid #cbd5e1", backgroundColor: "#fff", cursor: shinigamiImporting ? "not-allowed" : "pointer" }}>{shinigamiResult ? "Tutup" : "Batal"}</button>
+                <button type="submit" disabled={shinigamiImporting || !shinigamiUrl.trim() || !shinigamiTitle.trim()} style={{ padding: "0.6rem 1.25rem", borderRadius: "6px", border: "none", backgroundColor: "#7c3aed", color: "#fff", fontWeight: 600, cursor: shinigamiImporting ? "wait" : "pointer" }}>{shinigamiImporting ? "Mengimpor…" : "Mulai Import"}</button>
               </div>
             </form>
           </div>

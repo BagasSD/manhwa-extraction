@@ -82,6 +82,61 @@ class SuspiciousExtractionError(SchemaValidationError):
 class ValidationService:
     """Service to parse, normalize, and validate LLM outputs into PageContext."""
 
+    @staticmethod
+    def _escape_invalid_unicode_escapes(candidate: str) -> str:
+        """Preserve literal ``\\u`` text when a model emits an invalid JSON escape.
+
+        JSON requires exactly four hexadecimal digits after ``\\u``. Models
+        sometimes include that sequence as ordinary text (for example in OCR)
+        without escaping the backslash. Repair only those malformed escapes,
+        and only inside JSON strings, so normal JSON syntax is left untouched.
+        """
+        output: list[str] = []
+        in_string = False
+        escaped = False
+        index = 0
+
+        while index < len(candidate):
+            char = candidate[index]
+            if in_string and char == "\\" and not escaped:
+                if candidate[index + 1 : index + 2] == "u":
+                    digits = candidate[index + 2 : index + 6]
+                    if len(digits) != 4 or any(digit not in "0123456789abcdefABCDEF" for digit in digits):
+                        output.append("\\\\")
+                        index += 1
+                        continue
+                output.append(char)
+                escaped = True
+                index += 1
+                continue
+
+            output.append(char)
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == '"':
+                    in_string = False
+            elif char == '"':
+                in_string = True
+            index += 1
+
+        return "".join(output)
+
+    @classmethod
+    def _loads_object(cls, candidate: str) -> dict[str, Any] | None:
+        """Parse an object, retrying once after repairing malformed literal Unicode escapes."""
+        try:
+            data = json.loads(candidate)
+        except json.JSONDecodeError:
+            repaired = cls._escape_invalid_unicode_escapes(candidate)
+            if repaired == candidate:
+                return None
+            try:
+                data = json.loads(repaired)
+            except json.JSONDecodeError:
+                return None
+        return data if isinstance(data, dict) else None
+
     @classmethod
     def extract_json(cls, raw_text: str) -> dict[str, Any]:
         """Extract a JSON object from raw LLM output string.
@@ -97,30 +152,25 @@ class ValidationService:
         json_fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned, re.IGNORECASE)
         if json_fence_match:
             candidate = json_fence_match.group(1).strip()
-            try:
-                data = json.loads(candidate)
-                if isinstance(data, dict):
-                    return data
-            except json.JSONDecodeError:
-                pass
+            data = cls._loads_object(candidate)
+            if data is not None:
+                return data
 
         # 2. Try parsing full cleaned text
-        try:
-            data = json.loads(cleaned)
-            if isinstance(data, dict):
-                return data
-        except json.JSONDecodeError:
-            pass
+        data = cls._loads_object(cleaned)
+        if data is not None:
+            return data
 
         # 3. Find outermost curly braces { ... }
         start_idx = cleaned.find("{")
         end_idx = cleaned.rfind("}")
         if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
             candidate = cleaned[start_idx : end_idx + 1]
+            data = cls._loads_object(candidate)
+            if data is not None:
+                return data
             try:
-                data = json.loads(candidate)
-                if isinstance(data, dict):
-                    return data
+                json.loads(candidate)
             except json.JSONDecodeError as exc:
                 raise JSONExtractionError(
                     f"Failed to parse extracted JSON block: {exc}",

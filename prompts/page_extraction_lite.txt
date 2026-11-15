@@ -1,0 +1,5 @@
+Describe visual context from this manhwa page using only evidence in the image. Do not transcribe or classify text.
+
+Always return texts as an empty array and has_text/ocr_confidence as null. Reuse known character IDs. Do not infer names, events, or emotions without visual evidence.
+
+Return only JSON matching the required schema. Keep descriptions concise.

@@ -1,0 +1,9 @@
+{
+  "name": "manhwa-context",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:frontend": "npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173",
+    "dev:backend": "node scripts/dev.mjs --backend-only"
+  }
+}

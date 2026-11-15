@@ -22,9 +22,16 @@ class ChapterDownloadRequest(BaseModel):
 
     url: str = Field(..., description="Web URL to chapter page, zip file, or direct image")
     title: str | None = Field(None, description="Optional chapter title (auto-detected if omitted)")
+    chapter_number: str | None = Field(None, description="Optional chapter number appended to the resolved title")
     id: str | None = Field(None, description="Optional custom chapter identifier slug")
     custom_headers: dict[str, str] | None = Field(None, description="Optional custom HTTP headers")
 
+
+class ShinigamiImportRequest(BaseModel):
+    """Payload to import every chapter from a Shinigami chapter-list URL."""
+
+    url: str = Field(..., description="Shinigami chapter list API URL")
+    title: str = Field(..., description="Series title used for local chapter titles")
 
 
 class ChapterSummary(BaseModel):
@@ -48,6 +55,14 @@ class ChapterSummary(BaseModel):
     panel_reviewed_pages: int = Field(0, description="Pages whose panels a human reviewed")
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     updated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
+class ShinigamiImportResult(BaseModel):
+    """Result of importing chapters from Shinigami."""
+
+    imported: list[ChapterSummary] = Field(default_factory=list)
+    failed: list[dict[str, str]] = Field(default_factory=list)
+    total: int = 0
 
 
 class Chapter(ChapterSummary):

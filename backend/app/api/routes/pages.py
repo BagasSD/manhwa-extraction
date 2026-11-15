@@ -12,6 +12,7 @@ from app.services.chapter_service import (
     ChapterService,
     PageNotFoundError,
 )
+from app.services.character_identity_service import CharacterIdentityService, project_title_for_chapter
 
 router = APIRouter(prefix="/chapters/{chapter_id}/pages", tags=["pages"])
 
@@ -44,7 +45,10 @@ def delete_page(chapter_id: str, page_num: int, delete_file: bool = False) -> Ch
     """Delete a page from chapter and renumber remaining pages."""
     service = ChapterService()
     try:
-        return service.delete_page(chapter_id, page_num, delete_image_file=delete_file)
+        chapter = service.get_chapter(chapter_id)
+        updated = service.delete_page(chapter_id, page_num, delete_image_file=delete_file)
+        CharacterIdentityService().remove_page_overrides(project_title_for_chapter(chapter.title), chapter_id, page_num)
+        return updated
     except ChapterNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except PageNotFoundError as exc:
@@ -73,5 +77,4 @@ def update_page_correction(chapter_id: str, page_num: int, payload: PageContext)
         return service.save_page_correction(chapter_id, page_num, payload)
     except (ChapterNotFoundError, PageNotFoundError) as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-
 

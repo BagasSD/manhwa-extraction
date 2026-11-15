@@ -3,6 +3,7 @@ import type {
   BatchJobStatus,
   Chapter,
   KnownCharacter,
+  CharacterIdentityData,
   PageContext,
   PageDetail,
   SelectedRegion,
@@ -16,12 +17,14 @@ import {
   getExportJsonUrl,
   getExportTxtUrl,
   getKnownCharacters,
+  getCharacterIdentities,
   getPage,
   getPageImageUrl,
   mergeCharacters,
   renameCharacter,
   retrySinglePage,
   savePageCorrection,
+  saveCharacterIdentities,
   startBatchExtraction,
 } from "../services/api";
 
@@ -35,10 +38,14 @@ import { ScenePanel } from "../components/ScenePanel/ScenePanel";
 import { ReviewToolbar } from "../components/ReviewToolbar/ReviewToolbar";
 import { ExtractImageBar } from "../components/ExtractImageBar/ExtractImageBar";
 
+const getProjectTitle = (title: string) =>
+  title.replace(/\s*(?:[-–—]\s*)?(?:(?:chapter|ch\.?)\s*)?#?\d+\s*$/i, "").trim() || title;
+
 interface ChapterProps {
   chapterId: string;
   onBack: () => void;
   onOpenPanelReview: () => void;
+  onOpenTextOcr: () => void;
   onPrevChapter?: () => void;
   onNextChapter?: () => void;
   hasPrevChapter?: boolean;
@@ -49,6 +56,7 @@ export const ChapterPage: React.FC<ChapterProps> = ({
   chapterId,
   onBack,
   onOpenPanelReview,
+  onOpenTextOcr,
   onPrevChapter,
   onNextChapter,
   hasPrevChapter = false,
@@ -58,6 +66,10 @@ export const ChapterPage: React.FC<ChapterProps> = ({
   const [currentPageNumber, setCurrentPageNumber] = useState<number>(1);
   const [pageDetail, setPageDetail] = useState<PageDetail | null>(null);
   const [knownCharacters, setKnownCharacters] = useState<KnownCharacter[]>([]);
+  const [characterIdentityData, setCharacterIdentityData] = useState<CharacterIdentityData>({ identities: [], page_overrides: [] });
+  const characterIdentities = characterIdentityData.identities;
+  const [characterIdentitiesLoading, setCharacterIdentitiesLoading] = useState(false);
+  const [characterIdentitiesReady, setCharacterIdentitiesReady] = useState(false);
   const [showRosterModal, setShowRosterModal] = useState<boolean>(false);
   const [showContextModal, setShowContextModal] = useState<boolean>(false);
 
@@ -277,13 +289,99 @@ export const ChapterPage: React.FC<ChapterProps> = ({
   const handleRenameCharacter = async (oldId: string, newId: string, name?: string, desc?: string) => {
     const updatedList = await renameCharacter(chapterId, oldId, newId, name, desc);
     setKnownCharacters(updatedList);
+    const renamedIdentities = characterIdentities.map((identity) => ({
+      ...identity,
+      members: identity.members.map((member) => member.chapter_id === chapterId && member.character_id === oldId ? { ...member, character_id: newId } : member),
+    }));
+    const seenMembers = new Set<string>();
+    const identities = renamedIdentities.map((identity) => ({ ...identity, members: identity.members.filter((member) => {
+      const key = `${member.chapter_id}:${member.character_id}`;
+      if (seenMembers.has(key)) return false;
+      seenMembers.add(key);
+      return true;
+    }) }));
+    const seen = new Set<string>();
+    await saveChapterCharacterIdentities({
+      identities,
+      page_overrides: characterIdentityData.page_overrides.map((item) => item.chapter_id === chapterId && item.character_id === oldId ? { ...item, character_id: newId } : item).filter((item) => {
+        const key = `${item.chapter_id}:${item.page_number}:${item.character_id}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }),
+    });
     await loadCurrentPage(currentPageNumber);
   };
 
   const handleMergeCharacters = async (sourceId: string, targetId: string, desc?: string) => {
     const updatedList = await mergeCharacters(chapterId, sourceId, targetId, desc);
     setKnownCharacters(updatedList);
+    const identities = characterIdentities.map((identity) => ({
+      ...identity,
+      members: identity.members.map((member) => member.chapter_id === chapterId && member.character_id === sourceId ? { ...member, character_id: targetId } : member),
+    }));
+    const uniqueMembers = new Set<string>();
+    const dedupedIdentities = identities.map((identity) => ({ ...identity, members: identity.members.filter((member) => {
+      const key = `${member.chapter_id}:${member.character_id}`;
+      if (uniqueMembers.has(key)) return false;
+      uniqueMembers.add(key);
+      return true;
+    }) }));
+    const overrides = characterIdentityData.page_overrides.map((item) => item.chapter_id === chapterId && item.character_id === sourceId ? { ...item, character_id: targetId } : item);
+    const uniqueOverrides = new Map<string, typeof overrides[number]>();
+    for (const item of overrides) uniqueOverrides.set(`${item.chapter_id}:${item.page_number}:${item.character_id}`, item);
+    await saveChapterCharacterIdentities({ identities: dedupedIdentities, page_overrides: [...uniqueOverrides.values()] });
     await loadCurrentPage(currentPageNumber);
+  };
+
+  useEffect(() => {
+    if (!chapter) return;
+    const title = getProjectTitle(chapter.title);
+    setCharacterIdentitiesLoading(true);
+    setCharacterIdentitiesReady(false);
+    getCharacterIdentities(title).then((data) => { setCharacterIdentityData(data); setCharacterIdentitiesReady(true); }).catch((err) => console.error("Failed to load project character identities:", err)).finally(() => setCharacterIdentitiesLoading(false));
+  }, [chapter]);
+
+  const saveChapterCharacterIdentities = async (data: CharacterIdentityData) => {
+    if (!chapter) return;
+    const title = getProjectTitle(chapter.title);
+    setCharacterIdentityData(await saveCharacterIdentities(title, data));
+  };
+
+  const assignCharacterIdentity = async (characterId: string, identityId: string | null, scope: "chapter" | "page" | "clear-page", newName?: string) => {
+    if (!chapter) return;
+    const overrides = characterIdentityData.page_overrides.filter((item) => !(item.chapter_id === chapterId && item.page_number === currentPageNumber && item.character_id === characterId));
+    if (scope === "clear-page") {
+      await saveChapterCharacterIdentities({ ...characterIdentityData, page_overrides: overrides });
+      return;
+    }
+    if (scope === "page") {
+      let nextIdentities = characterIdentities;
+      let pageIdentityId = identityId;
+      if (newName) {
+        pageIdentityId = `identity-${crypto.randomUUID()}`;
+        nextIdentities = [...characterIdentities, { id: pageIdentityId, name: newName, members: [] }];
+      }
+      await saveChapterCharacterIdentities({
+        identities: nextIdentities,
+        page_overrides: [...overrides, { chapter_id: chapterId, page_number: currentPageNumber, character_id: characterId, identity_id: pageIdentityId }],
+      });
+      return;
+    }
+    const member = { chapter_id: chapterId, character_id: characterId };
+    const next = characterIdentities
+      .map((identity) => ({
+        ...identity,
+        members: identity.members.filter((item) => item.chapter_id !== member.chapter_id || item.character_id !== member.character_id),
+      }));
+    if (identityId) {
+      const existing = next.find((identity) => identity.id === identityId);
+      if (existing) existing.members.push(member);
+      else if (newName) next.push({ id: `identity-${crypto.randomUUID()}`, name: newName, members: [member] });
+    } else if (newName) {
+      next.push({ id: `identity-${crypto.randomUUID()}`, name: newName, members: [member] });
+    }
+    await saveChapterCharacterIdentities({ ...characterIdentityData, identities: next.filter((identity) => identity.members.length > 0 || characterIdentityData.page_overrides.some((item) => item.identity_id === identity.id)) });
   };
 
   // 8. Delete Page Action
@@ -537,6 +635,11 @@ export const ChapterPage: React.FC<ChapterProps> = ({
 
       {/* Second, independent pipeline: panel detection + crop (local) */}
       <ExtractImageBar chapter={chapter} onOpenReview={onOpenPanelReview} onRefreshChapter={fetchChapterData} />
+      <div style={{ padding: "0.5rem 1.5rem", borderBottom: "1px solid #e2e8f0" }}>
+        <button type="button" onClick={onOpenTextOcr} style={{ padding: "7px 12px", border: 0, borderRadius: 5, background: "#0f766e", color: "white", fontWeight: 600, cursor: "pointer" }}>
+          Text OCR · atur box lalu jalankan Tesseract
+        </button>
+      </div>
 
       {/* Main 3-Column Review Layout */}
       <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
@@ -649,6 +752,14 @@ export const ChapterPage: React.FC<ChapterProps> = ({
             onChange={(chars) => setContext((c) => ({ ...c, characters: chars }))}
             selectedRegion={selectedRegion}
             onSelectRegion={setSelectedRegion}
+            chapterId={chapterId}
+            identities={characterIdentities}
+            pageOverrides={characterIdentityData.page_overrides}
+            pageNumber={currentPageNumber}
+            identitiesLoading={characterIdentitiesLoading}
+            identitiesReady={characterIdentitiesReady}
+            onAssignIdentity={(characterId, identityId, scope) => assignCharacterIdentity(characterId, identityId, scope)}
+            onCreateIdentity={(name, characterId, scope) => assignCharacterIdentity(characterId, null, scope, name)}
           />
 
           <TextPanel
@@ -699,6 +810,12 @@ export const ChapterPage: React.FC<ChapterProps> = ({
           onRename={handleRenameCharacter}
           onMerge={handleMergeCharacters}
           onSelectPage={(pageNum) => setCurrentPageNumber(pageNum)}
+          chapterId={chapterId}
+          identities={characterIdentities}
+          identityData={characterIdentityData}
+          identitiesLoading={characterIdentitiesLoading}
+          identitiesReady={characterIdentitiesReady}
+          onSaveIdentities={saveChapterCharacterIdentities}
         />
       )}
 

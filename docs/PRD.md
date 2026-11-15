@@ -57,20 +57,30 @@ Final Manhwa Recap Script
 The application itself runs locally. Stack: Python, FastAPI, React,
 TypeScript, Ollama, Pillow, OpenCV, Pydantic.
 
-Do **not** add, unless explicitly requested later: PostgreSQL, Redis,
-Docker, authentication, a cloud backend, a vector database, an LLM other
-than Ollama, or an external OCR service.
+Do **not** add PostgreSQL, Redis, Docker, authentication, a cloud
+application backend, a vector database, or an external OCR service.
+The optional Script Studio is an explicit exception: it sends completed
+user-authored scripts to Gemini for analysis and speech generation only.
+It does not write or rewrite scripts. Ollama remains the visual context model.
 
 Ollama may communicate with Ollama Cloud because the configured model is
 `gemma4:31b-cloud`. See `docs/ARCHITECTURE.md` §2 for the Ollama
 configuration contract.
 
-### 2.2 Gemma is the primary vision/OCR engine
+### 2.2 Text OCR uses reviewed boxes and Tesseract
 
-Do not make PaddleOCR or Tesseract part of the core pipeline. Gemma
-handles: text extraction, text region detection, character detection,
-speaker association, expression, emotion, action, situation, location,
-reading order. Pillow/OpenCV are preprocessing utilities only.
+OpenCV proposes text-region boxes but does not transcribe text. A user reviews,
+adds, edits, deletes, and assigns a speaker to each box before starting chapter
+OCR. Tesseract reads only approved boxes. Ollama may describe visual context,
+but it does not transcribe text or assign text speakers. YOLO and face
+recognition are not part of this workflow.
+
+Chapter summaries are prose attached to the chapter, autosaved while the user
+reviews OCR, and included in the script-oriented TXT export. Optional AI drafts
+use one Ollama request per chapter and remain a preview until explicitly
+applied. The TXT export uses `[Speaker]: text` for spoken dialogue and
+`[Speaker-inner]: text` for thoughts; a `[Ringkasan]` paragraph precedes each
+chapter's dialogue. Export is blocked until each selected chapter has a summary.
 
 ### 2.3 Extraction is different from storytelling
 

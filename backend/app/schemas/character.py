@@ -42,6 +42,34 @@ class KnownCharacter(BaseModel):
     pages: list[int] = Field(default_factory=list, description="List of page numbers where character appears")
 
 
+    representative_expression: str | None = None
+    representative_emotion: str | None = None
+    representative_action: str | None = None
+
+
+class CharacterIdentityMember(BaseModel):
+    chapter_id: str = Field(..., min_length=1, max_length=200)
+    character_id: str = Field(..., min_length=1, max_length=200)
+
+
+class CharacterIdentity(BaseModel):
+    id: str = Field(..., min_length=1, max_length=80)
+    name: str = Field(..., min_length=1, max_length=200)
+    members: list[CharacterIdentityMember] = Field(default_factory=list)
+
+
+class CharacterIdentityPageOverride(BaseModel):
+    chapter_id: str = Field(..., min_length=1, max_length=200)
+    character_id: str = Field(..., min_length=1, max_length=200)
+    page_number: int = Field(..., ge=1)
+    identity_id: str | None = Field(None, min_length=1, max_length=80)
+
+
+class CharacterIdentityList(BaseModel):
+    identities: list[CharacterIdentity] = Field(default_factory=list)
+    page_overrides: list[CharacterIdentityPageOverride] = Field(default_factory=list)
+
+
 class CharacterRenameRequest(BaseModel):
     """Payload to rename a character ID across all chapter pages."""
 

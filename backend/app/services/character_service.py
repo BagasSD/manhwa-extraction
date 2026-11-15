@@ -80,6 +80,9 @@ class CharacterService:
                             "first_seen_page": page_num,
                             "occurrences": 0,
                             "pages": [],
+                            "representative_expression": ch.get("expression"),
+                            "representative_emotion": ch.get("emotion"),
+                            "representative_action": ch.get("action"),
                         }
 
                     if page_num not in char_map[cid]["pages"]:
@@ -89,6 +92,10 @@ class CharacterService:
                     # Keep best description
                     if ch.get("description") and not char_map[cid]["description"]:
                         char_map[cid]["description"] = ch["description"]
+                    for field in ("expression", "emotion", "action"):
+                        target = f"representative_{field}"
+                        if ch.get(field) and not char_map[cid].get(target):
+                            char_map[cid][target] = ch[field]
 
                 # Also track any speaker/target IDs from text regions that might not be in characters list
                 for tx in data.get("texts", []):
@@ -101,6 +108,9 @@ class CharacterService:
                             "first_seen_page": page_num,
                             "occurrences": 1,
                             "pages": [page_num],
+                            "representative_expression": None,
+                            "representative_emotion": None,
+                            "representative_action": None,
                         }
                     elif speaker and page_num not in char_map[speaker]["pages"]:
                         char_map[speaker]["pages"].append(page_num)
@@ -119,6 +129,9 @@ class CharacterService:
                     "first_seen_page": custom.get("first_seen_page", 1),
                     "occurrences": custom.get("occurrences", 0),
                     "pages": custom.get("pages", []),
+                    "representative_expression": custom.get("representative_expression"),
+                    "representative_emotion": custom.get("representative_emotion"),
+                    "representative_action": custom.get("representative_action"),
                 }
 
         known_list = [KnownCharacter.model_validate(val) for val in char_map.values()]

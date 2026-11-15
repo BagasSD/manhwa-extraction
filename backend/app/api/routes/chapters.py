@@ -1,8 +1,10 @@
 """Chapter API routes."""
 
+import httpx
+
 from fastapi import APIRouter, HTTPException, Query, status
 
-from app.models.chapter import Chapter, ChapterCreate, ChapterDownloadRequest, ChapterSummary
+from app.models.chapter import Chapter, ChapterCreate, ChapterDownloadRequest, ChapterSummary, ShinigamiImportRequest, ShinigamiImportResult
 from app.schemas.chapter_context import ChapterContext
 from app.schemas.character import (
     CharacterMergeRequest,
@@ -20,6 +22,7 @@ from app.services.chapter_service import (
 )
 from app.services.character_service import CharacterService
 from app.services.download_service import DownloadError, DownloadService
+from app.services.shinigami_import_service import ShinigamiImportError, ShinigamiImportService
 
 router = APIRouter(prefix="/chapters", tags=["chapters"])
 
@@ -42,6 +45,7 @@ async def download_chapter(payload: ChapterDownloadRequest) -> Chapter:
         return await service.download_chapter_from_url(
             url=payload.url,
             title=payload.title,
+            chapter_number=payload.chapter_number,
             chapter_id=payload.id,
             custom_headers=payload.custom_headers,
         )
@@ -52,6 +56,18 @@ async def download_chapter(payload: ChapterDownloadRequest) -> Chapter:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to download chapter: {exc}",
         ) from exc
+
+
+@router.post("/import/shinigami", response_model=ShinigamiImportResult)
+async def import_shinigami(payload: ShinigamiImportRequest) -> ShinigamiImportResult:
+    """Import every chapter from a Shinigami API chapter list URL."""
+    service = ShinigamiImportService()
+    try:
+        return ShinigamiImportResult(**await service.import_from_url(payload.url, payload.title))
+    except ShinigamiImportError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Gagal menghubungi Shinigami: {exc}") from exc
 
 
 

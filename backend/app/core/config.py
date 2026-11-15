@@ -2,13 +2,12 @@
 Application configuration.
 
 All configurable values must come from environment variables (optionally via a
-.env file). Nothing here should be hard-coded for later phases (Ollama host,
-model name, etc.) -- Phase 0 only wires up the settings object and exposes it
-through get_settings().
+.env file) and are exposed through get_settings().
 """
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -54,6 +53,7 @@ class Settings(BaseSettings):
     OLLAMA_CLOUD_HOST: str = "https://api.ollama.com"
     OLLAMA_HOST: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "gemma4:31b-cloud"
+    CHAPTER_SUMMARY_MODEL: str = "gemma4:e2b"
     OLLAMA_THINK: bool = False
     OLLAMA_TEMPERATURE: float = 0.0
     OLLAMA_VISUAL_TOKENS: int = 1120
@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     # pages into upscaled vertical segments; only make it the default after the
     # benchmark shows it captures more text (PRD §15).
     EXTRACTION_PREPROCESS_MODE: str = "original"
+    # Keep the detailed prompt available; "lite" uses shorter instructions for local/smaller models.
+    EXTRACTION_PROMPT_VERSION: Literal["full", "lite"] = "full"
     # Send the output JSON schema as Ollama `format` (structured outputs) instead
     # of plain "json" mode, so the model cannot invent its own key names.
     EXTRACTION_STRUCTURED_OUTPUT: bool = True
@@ -81,6 +83,18 @@ class Settings(BaseSettings):
     # They are still extracted, stored and editable in the review UI; changing
     # a region's type there brings it back. Env format: ["sfx"]; [] keeps all.
     EXPORT_EXCLUDED_TEXT_TYPES: list[str] = ["sfx"]
+
+    # --- Optional Gemini script analysis and speech generation ---
+    GEMINI_API_KEY: str | None = None
+    GEMINI_ANALYSIS_MODEL: str = "gemini-3.8-flash"
+    GEMINI_TTS_MODEL: str = "gemini-3.8-flash-tts"
+    GEMINI_TTS_VOICE: str = "Kore"
+    GEMINI_TIMEOUT: float = 180.0
+    GEMINI_MAX_RETRIES: int = 3
+    SCRIPT_MIN_SEGMENT_SECONDS: float = 5.0
+    SCRIPT_IDEAL_SEGMENT_MIN_SECONDS: float = 10.0
+    SCRIPT_IDEAL_SEGMENT_MAX_SECONDS: float = 20.0
+    SCRIPT_MAX_SEGMENT_SECONDS: float = 30.0
 
 
 @lru_cache
